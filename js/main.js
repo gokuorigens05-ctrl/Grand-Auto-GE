@@ -23,8 +23,10 @@ function initGame() {
   CityMap.init();
   TrafficManager.init();
 
-  // Posiciona jogador na calçada perto da praça central
-  player = new Pedestrian(8 * CityMap.tileSize - 30, 8 * CityMap.tileSize - 30, true);
+  // Posiciona jogador na calçada da praça central (bloco 8..10, totalmente livre)
+  const startX = 8 * CityMap.tileSize + 255;
+  const startY = 8 * CityMap.tileSize + 255;
+  player = new Pedestrian(startX, startY, true);
 
   // Gera pedestres pelas calçadas
   npcs = [];
