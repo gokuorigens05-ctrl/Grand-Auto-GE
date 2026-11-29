@@ -1,10 +1,11 @@
 const CityMap = {
-  tileSize: 120,
-  cols: 24,
-  rows: 24,
-  roadInterval: 4, // A cada 4 tiles há uma rua de mão dupla (2 tiles de largura)
+  tileSize: 140, // Aumentado para dar espaço a calçadas maiores
+  cols: 22,
+  rows: 22,
+  roadInterval: 4,
   buildings: [],
   parks: [],
+  crosswalks: [],
   roadNodes: [],
 
   init() {
@@ -12,89 +13,56 @@ const CityMap = {
     this.height = this.rows * this.tileSize;
     this.buildings = [];
     this.parks = [];
+    this.crosswalks = [];
     this.roadNodes = [];
 
-    // Identifica eixos das ruas (índices 0,1 | 4,5 | 8,9 | 12,13 | 16,17 | 20,21)
     this.roadIndices = [];
     for (let i = 0; i < this.cols; i += this.roadInterval) {
       this.roadIndices.push(i);
     }
 
-    // Gera nós de interseção para navegação fluida dos carros
     for (const gx of this.roadIndices) {
       for (const gy of this.roadIndices) {
-        this.roadNodes.push({
-          gx,
-          gy,
-          x: gx * this.tileSize,
-          y: gy * this.tileSize
-        });
+        this.roadNodes.push({ gx, gy, x: gx * this.tileSize, y: gy * this.tileSize });
       }
     }
 
-    // Gera quarteirões (prédios e praças)
-    const buildingColors = ['#5d6d7e', '#7f8c8d', '#85929e', '#616a6b', '#566573', '#717d7e'];
+    // Gera faixas de pedestre nos cruzamentos
+    for (const node of this.roadNodes) {
+      const T = this.tileSize;
+      const roadW = T * 2;
+      // Faixas ao redor do cruzamento central
+      this.crosswalks.push({ x: node.x + T - 6, y: node.y - 12, w: roadW + 12, h: 12 });
+      this.crosswalks.push({ x: node.x - 12, y: node.y + T - 6, w: 12, h: roadW + 12 });
+    }
+
+    const buildingColors = ['#4a5568', '#2d3748', '#718096', '#2b6cb0', '#2c5282', '#319795'];
+    
     for (let bx = 0; bx < this.cols; bx += this.roadInterval) {
       for (let by = 0; by < this.rows; by += this.roadInterval) {
         const blockX = (bx + 2) * this.tileSize;
         const blockY = (by + 2) * this.tileSize;
         const blockSize = 2 * this.tileSize;
 
-        // Praça central no meio da cidade
         if (bx === 8 && by === 8) {
-          this.parks.push({
-            x: blockX,
-            y: blockY,
-            w: blockSize,
-            h: blockSize
-          });
+          this.parks.push({ x: blockX, y: blockY, w: blockSize, h: blockSize });
           continue;
         }
 
-        // Calçada ao redor do quarteirão; prédios recuados 22px
-        const pad = 22;
+        // Calçada maior (padding 32px)
+        const pad = 32;
         const innerX = blockX + pad;
         const innerY = blockY + pad;
         const innerW = blockSize - pad * 2;
         const innerH = blockSize - pad * 2;
 
-        // Divide o quarteirão em 2 ou 4 prédios
-        const splitVert = (bx + by) % 2 === 0;
-        if (splitVert) {
-          const w1 = innerW * 0.48;
-          const w2 = innerW * 0.48;
-          this.buildings.push({
-            x: innerX,
-            y: innerY,
-            w: w1,
-            h: innerH,
-            color: buildingColors[(bx + by) % buildingColors.length]
-          });
-          this.buildings.push({
-            x: innerX + innerW - w2,
-            y: innerY,
-            w: w2,
-            h: innerH,
-            color: buildingColors[(bx + by + 2) % buildingColors.length]
-          });
-        } else {
-          const h1 = innerH * 0.48;
-          const h2 = innerH * 0.48;
-          this.buildings.push({
-            x: innerX,
-            y: innerY,
-            w: innerW,
-            h: h1,
-            color: buildingColors[(bx + by + 1) % buildingColors.length]
-          });
-          this.buildings.push({
-            x: innerX,
-            y: innerY + innerH - h2,
-            w: innerW,
-            h: h2,
-            color: buildingColors[(bx + by + 3) % buildingColors.length]
-          });
-        }
+        this.buildings.push({
+          x: innerX,
+          y: innerY,
+          w: innerW,
+          h: innerH,
+          color: buildingColors[(bx + by) % buildingColors.length]
+        });
       }
     }
   },
@@ -107,8 +75,16 @@ const CityMap = {
     return modX === 0 || modX === 1 || modY === 0 || modY === 1;
   },
 
+  isSidewalk(x, y) {
+    const col = Math.floor(x / this.tileSize);
+    const row = Math.floor(y / this.tileSize);
+    const modX = ((col % this.roadInterval) + this.roadInterval) % this.roadInterval;
+    const modY = ((row % this.roadInterval) + this.roadInterval) % this.roadInterval;
+    // Faixa externa do quarteirão que serve de calçada larga (mod 2 ou 3 se roadInterval = 4)
+    return !this.isRoad(x, y) && (modX === 2 || modX === 3 || modY === 2 || modY === 3);
+  },
+
   checkBuildingCollision(x, y, radius) {
-    // Limites do mapa
     if (x - radius < 0 || x + radius > this.width || y - radius < 0 || y + radius > this.height) {
       return true;
     }
@@ -117,58 +93,59 @@ const CityMap = {
       const closestY = Math.max(b.y, Math.min(y, b.y + b.h));
       const dx = x - closestX;
       const dy = y - closestY;
-      if (dx * dx + dy * dy < radius * radius) {
-        return true;
-      }
+      if (dx * dx + dy * dy < radius * radius) return true;
     }
     return false;
   },
 
   draw(ctx, camX, camY, viewW, viewH) {
-    // Fundo base (calçadas)
-    ctx.fillStyle = '#95a5a6';
+    // Fundo base (Calçadas detalhadas em tom cinza claro)
+    ctx.fillStyle = '#b2bec3';
     ctx.fillRect(0, 0, this.width, this.height);
 
     // Ruas asfaltadas
-    ctx.fillStyle = '#2c3e50';
+    ctx.fillStyle = '#2d3436';
     for (const idx of this.roadIndices) {
       const pos = idx * this.tileSize;
       const roadW = this.tileSize * 2;
-      // Rua vertical
       ctx.fillRect(pos, 0, roadW, this.height);
-      // Rua horizontal
       ctx.fillRect(0, pos, this.width, roadW);
     }
 
-    // Faixas divisórias amarelas nas ruas (evitando cruzamentos)
-    ctx.strokeStyle = '#f1c40f';
+    // Meio-fio (borda da calçada)
+    ctx.strokeStyle = '#636e72';
     ctx.lineWidth = 3;
-    ctx.setLineDash([24, 24]);
+    for (const idx of this.roadIndices) {
+      const pos = idx * this.tileSize;
+      const roadW = this.tileSize * 2;
+      ctx.strokeRect(pos, 0, roadW, this.height);
+      ctx.strokeRect(0, pos, this.width, roadW);
+    }
 
+    // Faixas de pedestre
+    ctx.fillStyle = '#dfe6e9';
+    for (const cw of this.crosswalks) {
+      ctx.fillRect(cw.x, cw.y, cw.w, cw.h);
+    }
+
+    // Linhas divisórias amarelas
+    ctx.strokeStyle = '#fdcb6e';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([26, 26]);
     for (const idx of this.roadIndices) {
       const center = (idx + 1) * this.tileSize;
-
-      // Linhas verticais entre cruzamentos
       for (let r = 0; r < this.rows; r += this.roadInterval) {
         const yStart = (r + 2) * this.tileSize + 10;
         const yEnd = (r + this.roadInterval) * this.tileSize - 10;
         if (yEnd > yStart) {
-          ctx.beginPath();
-          ctx.moveTo(center, yStart);
-          ctx.lineTo(center, yEnd);
-          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(center, yStart); ctx.lineTo(center, yEnd); ctx.stroke();
         }
       }
-
-      // Linhas horizontais entre cruzamentos
       for (let c = 0; c < this.cols; c += this.roadInterval) {
         const xStart = (c + 2) * this.tileSize + 10;
         const xEnd = (c + this.roadInterval) * this.tileSize - 10;
         if (xEnd > xStart) {
-          ctx.beginPath();
-          ctx.moveTo(xStart, center);
-          ctx.lineTo(xEnd, center);
-          ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(xStart, center); ctx.lineTo(xEnd, center); ctx.stroke();
         }
       }
     }
@@ -176,45 +153,39 @@ const CityMap = {
 
     // Praças
     for (const p of this.parks) {
-      ctx.fillStyle = '#27ae60';
-      ctx.fillRect(p.x + 12, p.y + 12, p.w - 24, p.h - 24);
-      // Caminhos na praça
-      ctx.fillStyle = '#bdc3c7';
-      ctx.fillRect(p.x + p.w / 2 - 12, p.y + 12, 24, p.h - 24);
-      ctx.fillRect(p.x + 12, p.y + p.h / 2 - 12, p.w - 24, 24);
+      ctx.fillStyle = '#00b894';
+      ctx.fillRect(p.x + 15, p.y + 15, p.w - 30, p.h - 30);
+      // Árvores ornamentais
+      ctx.fillStyle = '#006266';
+      for (let ax = p.x + 40; ax < p.x + p.w - 30; ax += 70) {
+        for (let ay = p.y + 40; ay < p.y + p.h - 30; ay += 70) {
+          ctx.beginPath(); ctx.arc(ax, ay, 18, 0, Math.PI * 2); ctx.fill();
+        }
+      }
       // Fonte central
-      ctx.fillStyle = '#3498db';
-      ctx.beginPath();
-      ctx.arc(p.x + p.w / 2, p.y + p.h / 2, 24, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = '#0984e3';
+      ctx.beginPath(); ctx.arc(p.x + p.w / 2, p.y + p.h / 2, 32, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Prédios com sombra
+    // Prédios com janelas detalhadas e telhado
     for (const b of this.buildings) {
-      if (
-        b.x + b.w < camX - 50 ||
-        b.x > camX + viewW + 50 ||
-        b.y + b.h < camY - 50 ||
-        b.y > camY + viewH + 50
-      ) {
-        continue;
-      }
-      // Sombra
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-      ctx.fillRect(b.x + 10, b.y + 10, b.w, b.h);
+      if (b.x + b.w < camX - 60 || b.x > camX + viewW + 60 || b.y + b.h < camY - 60 || b.y > camY + viewH + 60) continue;
 
-      // Corpo do prédio
+      // Sombra
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+      ctx.fillRect(b.x + 12, b.y + 12, b.w, b.h);
+
+      // Corpo
       ctx.fillStyle = b.color;
       ctx.fillRect(b.x, b.y, b.w, b.h);
 
-      // Borda do telhado
-      ctx.strokeStyle = '#2c3e50';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(b.x, b.y, b.w, b.h);
-
-      // Detalhe interno no teto
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      ctx.fillRect(b.x + 12, b.y + 12, b.w - 24, b.h - 24);
+      // Janelas iluminadas
+      ctx.fillStyle = '#ffeaa7';
+      for (let wx = b.x + 16; wx < b.x + b.w - 16; wx += 24) {
+        for (let wy = b.y + 16; wy < b.y + b.h - 16; wy += 28) {
+          ctx.fillRect(wx, wy, 10, 14);
+        }
+      }
     }
   }
 };
