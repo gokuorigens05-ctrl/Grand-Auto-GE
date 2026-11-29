@@ -192,22 +192,41 @@ class Pedestrian {
 
     this.wanderTimer--;
     if (this.wanderTimer <= 0 && this.panicTimer <= 0) {
-      this.angle += (Math.random() - 0.5) * 1.8;
-      this.wanderTimer = 60 + Math.random() * 120;
+      this.angle += (Math.random() - 0.5) * 1.4;
+      this.wanderTimer = 80 + Math.random() * 140;
     }
 
-    const nextX = this.x + Math.cos(this.angle) * currentSpeed;
-    const nextY = this.y + Math.sin(this.angle) * currentSpeed;
+    const isBlocked = (tx, ty) =>
+      CityMap.checkBuildingCollision(tx, ty, this.radius) ||
+      (this.panicTimer <= 0 && CityMap.isRoad(tx, ty));
 
-    // Evita entrar no meio da pista se não estiver em pânico
-    if (
-      CityMap.checkBuildingCollision(nextX, nextY, this.radius) ||
-      (this.panicTimer <= 0 && CityMap.isRoad(nextX, nextY))
-    ) {
-      this.angle += Math.PI * 0.75;
-    } else {
+    let nextX = this.x + Math.cos(this.angle) * currentSpeed;
+    let nextY = this.y + Math.sin(this.angle) * currentSpeed;
+
+    if (!isBlocked(nextX, nextY)) {
       this.x = nextX;
       this.y = nextY;
+    } else {
+      // Testa direções alternativas para sair da borda sem girar parado
+      const testAngles = [
+        this.angle + Math.PI / 2,
+        this.angle - Math.PI / 2,
+        this.angle + Math.PI,
+        this.angle + Math.PI * 0.75,
+        this.angle - Math.PI * 0.75
+      ];
+
+      for (const candidate of testAngles) {
+        const cx = this.x + Math.cos(candidate) * currentSpeed;
+        const cy = this.y + Math.sin(candidate) * currentSpeed;
+        if (!isBlocked(cx, cy)) {
+          this.angle = candidate;
+          this.x = cx;
+          this.y = cy;
+          this.wanderTimer = 60 + Math.random() * 90;
+          break;
+        }
+      }
     }
   }
 
