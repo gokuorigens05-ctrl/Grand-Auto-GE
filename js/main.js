@@ -5,12 +5,16 @@ const menuOverlay = document.getElementById('menu-overlay');
 const btnPlay = document.getElementById('btn-play');
 const hud = document.getElementById('hud');
 const statusBox = document.getElementById('status-box');
+const hpVal = document.getElementById('hp-val');
 const hintBox = document.getElementById('hint-box');
+const wastedScreen = document.getElementById('wasted-screen');
 
 let gameRunning = false;
 const keys = {};
 let player = null;
 let npcs = [];
+let playerHP = 100;
+let isWasted = false;
 
 function resizeCanvas() {
   canvas.width = window.innerWidth;
@@ -23,73 +27,84 @@ function initGame() {
   CityMap.init();
   TrafficManager.init();
 
-  // Posiciona jogador na calçada da praça central (bloco 8..10, totalmente livre)
-  const startX = 8 * CityMap.tileSize + 255;
-  const startY = 8 * CityMap.tileSize + 255;
+  const startX = 8 * CityMap.tileSize + 250;
+  const startY = 8 * CityMap.tileSize + 250;
   player = new Pedestrian(startX, startY, true);
+  playerHP = 100;
+  isWasted = false;
+  wastedScreen.classList.remove('active');
 
-  // Gera pedestres pelas calçadas
   npcs = [];
-  for (let i = 0; i < 45; i++) {
+  for (let i = 0; i < 50; i++) {
     let px, py;
     do {
       px = Math.random() * CityMap.width;
       py = Math.random() * CityMap.height;
-    } while (CityMap.checkBuildingCollision(px, py, 14) || CityMap.isRoad(px, py));
+    } while (CityMap.checkBuildingCollision(px, py, 16) || CityMap.isRoad(px, py));
     npcs.push(new Pedestrian(px, py, false));
   }
 }
 
-function handleVehicleInteraction() {
-  if (!player) return;
+function triggerWasted() {
+  if (isWasted) return;
+  isWasted = true;
+  if (player.inVehicle) {
+    player.inVehicle.driver = null;
+    player.inVehicle = null;
+  }
+  wastedScreen.classList.add('active');
 
-  // Sair do veículo atual
+  setTimeout(() => {
+    initGame();
+  }, 3200);
+}
+
+function damagePlayer(amount) {
+  if (isWasted) return;
+  playerHP = Math.max(0, playerHP - amount);
+  if (playerHP <= 0) {
+    triggerWasted();
+  }
+}
+
+function handleVehicleInteraction() {
+  if (!player || isWasted) return;
+
   if (player.inVehicle) {
     const v = player.inVehicle;
-    const exitOffset = 32;
+    const exitOffset = 36;
     const exitX = v.x + Math.cos(v.angle - Math.PI / 2) * exitOffset;
     const exitY = v.y + Math.sin(v.angle - Math.PI / 2) * exitOffset;
 
     if (!CityMap.checkBuildingCollision(exitX, exitY, player.radius)) {
-      player.x = exitX;
-      player.y = exitY;
+      player.x = exitX; player.y = exitY;
     } else {
       player.x = v.x - Math.cos(v.angle - Math.PI / 2) * exitOffset;
       player.y = v.y - Math.sin(v.angle - Math.PI / 2) * exitOffset;
     }
 
     v.driver = null;
-    v.isAI = false; // Veículo fica estacionado onde o jogador deixou
+    v.isAI = false;
     player.inVehicle = null;
     return;
   }
 
-  // Procurar veículo próximo para entrar/roubar
   let nearest = null;
-  let minDist = 60;
+  let minDist = 65;
   for (const v of TrafficManager.vehicles) {
     const d = Math.hypot(player.x - v.x, player.y - v.y);
-    if (d < minDist) {
-      minDist = d;
-      nearest = v;
-    }
+    if (d < minDist) { minDist = d; nearest = v; }
   }
 
   if (nearest) {
-    // Se havia um motorista NPC, ele sai correndo assustado
     if (nearest.driver === 'npc') {
-      const ejectedNpc = new Pedestrian(
-        nearest.x + Math.cos(nearest.angle + Math.PI / 2) * 28,
-        nearest.y + Math.sin(nearest.angle + Math.PI / 2) * 28,
-        false
-      );
+      const ejectedNpc = new Pedestrian(nearest.x + 30, nearest.y + 30, false);
       ejectedNpc.scareFrom(nearest.x, nearest.y);
       npcs.push(ejectedNpc);
     }
-
     nearest.driver = 'player';
     nearest.isAI = false;
-    nearest.maxSpeed = 6.8;
+    nearest.maxSpeed = 7.2;
     player.inVehicle = nearest;
   }
 }
@@ -97,26 +112,17 @@ function handleVehicleInteraction() {
 function honkHorn() {
   if (!player || !player.inVehicle) return;
   const v = player.inVehicle;
-  for (const npc of npcs) {
-    npc.scareFrom(v.x, v.y);
-  }
+  for (const npc of npcs) npc.scareFrom(v.x, v.y);
 }
 
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
-  if (!gameRunning) return;
-
-  if (e.code === 'KeyE' || e.code === 'KeyF') {
-    handleVehicleInteraction();
-  }
-  if (e.code === 'KeyH' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-    honkHorn();
-  }
+  if (!gameRunning || isWasted) return;
+  if (e.code === 'KeyE' || e.code === 'KeyF') handleVehicleInteraction();
+  if (e.code === 'KeyH' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') honkHorn();
 });
 
-window.addEventListener('keyup', e => {
-  keys[e.code] = false;
-});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
 
 btnPlay.addEventListener('click', () => {
   menuOverlay.classList.add('hidden');
@@ -130,83 +136,75 @@ function resolveVehicleCollisions() {
   const list = TrafficManager.vehicles;
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
-      const a = list[i];
-      const b = list[j];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
+      const a = list[i], b = list[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
       const dist = Math.hypot(dx, dy);
-      const minDist = 34;
-
-      if (dist > 0 && dist < minDist) {
-        const overlap = (minDist - dist) * 0.5;
-        const nx = dx / dist;
-        const ny = dy / dist;
-
-        a.x -= nx * overlap;
-        a.y -= ny * overlap;
-        b.x += nx * overlap;
-        b.y += ny * overlap;
-
-        // Troca leve de impulso
-        const avgSpeed = (a.speed + b.speed) * 0.45;
-        a.speed = avgSpeed * 0.8;
-        b.speed = avgSpeed * 0.8;
+      if (dist > 0 && dist < 38) {
+        const overlap = (38 - dist) * 0.5;
+        const nx = dx / dist, ny = dy / dist;
+        a.x -= nx * overlap; a.y -= ny * overlap;
+        b.x += nx * overlap; b.y += ny * overlap;
+        const avg = (a.speed + b.speed) * 0.45;
+        a.speed = avg * 0.8; b.speed = avg * 0.8;
       }
     }
   }
 }
 
 function updateHUD() {
+  hpVal.textContent = playerHP;
   if (player.inVehicle) {
     const kmh = Math.round(Math.abs(player.inVehicle.speed) * 18);
     statusBox.textContent = `Dirigindo (${kmh} km/h)`;
-    hintBox.textContent = 'Pressione E ou F para sair do carro';
+    hintBox.textContent = 'Pressione E ou F para sair';
   } else {
     statusBox.textContent = 'A pé';
-    const nearCar = TrafficManager.vehicles.some(
-      v => Math.hypot(player.x - v.x, player.y - v.y) < 60
-    );
-    hintBox.textContent = nearCar ? 'Pressione E ou F para roubar/entrar no veículo' : '';
+    const nearCar = TrafficManager.vehicles.some(v => Math.hypot(player.x - v.x, player.y - v.y) < 65);
+    hintBox.textContent = nearCar ? 'Pressione E ou F para roubar veículo' : '';
   }
 }
 
 function gameLoop() {
   if (!gameRunning) return;
 
-  // Atualizações
-  if (player.inVehicle) {
-    player.inVehicle.updatePlayerControl(keys);
-  }
-  player.updatePlayer(keys);
+  if (!isWasted) {
+    if (player.inVehicle) {
+      player.inVehicle.updatePlayerControl(keys);
+    }
+    player.updatePlayer(keys);
 
-  TrafficManager.update(player);
-  resolveVehicleCollisions();
+    TrafficManager.update(player, npcs, (impactSpeed) => {
+      damagePlayer(Math.round(impactSpeed * 12));
+    });
 
-  for (const npc of npcs) {
-    npc.updateNPC(TrafficManager.vehicles);
+    resolveVehicleCollisions();
+
+    for (const npc of npcs) {
+      npc.updateNPC(TrafficManager.vehicles);
+      // Checa atropelamento do player pelo veículo do jogador ou IA
+      if (!player.inVehicle) {
+        for (const v of TrafficManager.vehicles) {
+          if (Math.hypot(player.x - v.x, player.y - v.y) < 28 && Math.abs(v.speed) > 1.5) {
+            damagePlayer(Math.round(Math.abs(v.speed) * 10));
+          }
+        }
+      }
+    }
   }
 
   updateHUD();
 
-  // Câmera centrada no jogador
   const camX = Math.max(0, Math.min(CityMap.width - canvas.width, player.x - canvas.width / 2));
   const camY = Math.max(0, Math.min(CityMap.height - canvas.height, player.y - canvas.height / 2));
 
-  // Renderização
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.save();
   ctx.translate(-camX, -camY);
 
   CityMap.draw(ctx, camX, camY, canvas.width, canvas.height);
 
-  for (const npc of npcs) {
-    npc.draw(ctx);
-  }
-
-  for (const v of TrafficManager.vehicles) {
-    v.draw(ctx);
-  }
-
+  for (const npc of npcs) npc.draw(ctx);
+  for (const v of TrafficManager.vehicles) v.draw(ctx);
   player.draw(ctx);
 
   ctx.restore();
